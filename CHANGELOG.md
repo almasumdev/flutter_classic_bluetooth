@@ -1,3 +1,15 @@
+## 1.7.7
+
+### Fixed
+
+- **Listening to a connection's input again started another reader on
+  Android.** Each new listen, including every `sendAndReceive()` call, added a
+  thread reading the same socket. Incoming bytes were split between those
+  threads, so a reply could arrive in the wrong order, and the threads stayed
+  until the link closed. The socket is now read by one thread for the life of
+  the connection, and a listener that subscribes after the link has dropped
+  gets a done event straight away.
+
 ## 1.7.6
 
 ### Fixed

@@ -311,6 +311,65 @@ void main() {
     );
 
     test(
+      'sendAndReceive re-subscribes the data channel on each call',
+      () async {
+        const method = MethodChannel('flutter_classic_bluetooth/methods');
+        const dataChannel = EventChannel(
+          'flutter_classic_bluetooth/connection/7',
+        );
+        const stateChannel = EventChannel(
+          'flutter_classic_bluetooth/connection_state/7',
+        );
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+
+        final log = <String>[];
+        MockStreamHandlerEventSink? dataSink;
+        messenger.setMockMethodCallHandler(method, (call) async {
+          if (call.method == 'write') {
+            Future<void>.delayed(
+              const Duration(milliseconds: 5),
+              () => dataSink!.success(Uint8List.fromList('OK\r\n'.codeUnits)),
+            );
+          }
+          return null;
+        });
+        messenger.setMockStreamHandler(
+          dataChannel,
+          MockStreamHandler.inline(
+            onListen: (args, sink) {
+              log.add('listen');
+              dataSink = sink;
+            },
+            onCancel: (args) => log.add('cancel'),
+          ),
+        );
+        messenger.setMockStreamHandler(
+          stateChannel,
+          MockStreamHandler.inline(onListen: (args, sink) {}),
+        );
+
+        final conn = BtcConnection(
+          id: 7,
+          address: 'AA:BB:CC:DD:EE:FF',
+          methodChannel: method,
+        );
+        for (var i = 0; i < 3; i++) {
+          expect(await conn.sendAndReceive('AT'), 'OK');
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+
+        expect(log.where((e) => e == 'listen').length, 3);
+        expect(log.where((e) => e == 'cancel').length, greaterThanOrEqualTo(2));
+
+        conn.dispose();
+        messenger.setMockMethodCallHandler(method, null);
+        messenger.setMockStreamHandler(dataChannel, null);
+        messenger.setMockStreamHandler(stateChannel, null);
+      },
+    );
+
+    test(
       'sendAndReceive throws BtcTimeoutException when no response arrives',
       () async {
         const method = MethodChannel('flutter_classic_bluetooth/methods');

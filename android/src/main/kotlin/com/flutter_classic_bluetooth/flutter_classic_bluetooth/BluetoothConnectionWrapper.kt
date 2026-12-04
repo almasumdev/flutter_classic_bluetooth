@@ -21,6 +21,7 @@ class BluetoothConnectionWrapper(
     // EventSink calls must happen on the main (platform) thread.
     private val mainHandler = Handler(Looper.getMainLooper())
     private val disconnectedEmitted = AtomicBoolean(false)
+    private val readerStarted = AtomicBoolean(false)
 
     @Volatile
     private var requestedClosing = false
@@ -32,6 +33,10 @@ class BluetoothConnectionWrapper(
 
     val dataStreamHandler = object : EventChannel.StreamHandler {
         override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
+            if (disconnectedEmitted.get()) {
+                events.endOfStream()
+                return
+            }
             dataEventSink = events
             startReading()
         }
@@ -51,6 +56,7 @@ class BluetoothConnectionWrapper(
     }
 
     private fun startReading() {
+        if (!readerStarted.compareAndSet(false, true)) return
         readThread = Thread {
             val buffer = ByteArray(1024)
             val input = try { inputStream } catch (_: IOException) { return@Thread }
