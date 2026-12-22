@@ -608,6 +608,126 @@ void main() {
       messenger.setMockStreamHandler(dataChannel, null);
       messenger.setMockStreamHandler(stateChannel, null);
     });
+
+    group('when the link drops', () {
+      const method = MethodChannel('flutter_classic_bluetooth/methods');
+      const dataChannel = EventChannel(
+        'flutter_classic_bluetooth/connection/20',
+      );
+      const stateChannel = EventChannel(
+        'flutter_classic_bluetooth/connection_state/20',
+      );
+
+      late MockStreamHandlerEventSink dataSink;
+      late MockStreamHandlerEventSink stateSink;
+      late List<String> dataLog;
+      late BtcConnection conn;
+
+      Future<void> settle() =>
+          Future<void>.delayed(const Duration(milliseconds: 10));
+
+      setUp(() async {
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        dataLog = <String>[];
+        messenger.setMockMethodCallHandler(method, (call) async => null);
+        messenger.setMockStreamHandler(
+          dataChannel,
+          MockStreamHandler.inline(
+            onListen: (args, sink) {
+              dataLog.add('listen');
+              dataSink = sink;
+            },
+            onCancel: (args) => dataLog.add('cancel'),
+          ),
+        );
+        messenger.setMockStreamHandler(
+          stateChannel,
+          MockStreamHandler.inline(onListen: (args, sink) => stateSink = sink),
+        );
+        conn = BtcConnection(
+          id: 20,
+          address: 'AA:BB:CC:DD:EE:FF',
+          methodChannel: method,
+        );
+        await settle();
+      });
+
+      tearDown(() {
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        conn.dispose();
+        messenger.setMockMethodCallHandler(method, null);
+        messenger.setMockStreamHandler(dataChannel, null);
+        messenger.setMockStreamHandler(stateChannel, null);
+      });
+
+      test('input completes when the device drops the link and only the state '
+          'channel reports it', () async {
+        var dones = 0;
+        conn.input.listen((_) {}, onDone: () => dones++);
+        await settle();
+
+        stateSink.success('disconnected');
+        await settle();
+
+        expect(dones, 1);
+        expect(dataLog, ['listen', 'cancel']);
+      });
+
+      test('input completes once when both channels report the drop', () async {
+        var dones = 0;
+        final errors = <Object>[];
+        conn.input.listen((_) {}, onError: errors.add, onDone: () => dones++);
+        await settle();
+
+        stateSink.success('disconnected');
+        dataSink.endOfStream();
+        await settle();
+        await conn.close();
+        await settle();
+
+        expect(dones, 1);
+        expect(errors, isEmpty);
+      });
+
+      test('data received before the drop is delivered before done', () async {
+        final events = <Object>[];
+        conn.input.listen(events.add, onDone: () => events.add('done'));
+        await settle();
+
+        dataSink.success(Uint8List.fromList([1, 2]));
+        stateSink.success('disconnected');
+        await settle();
+
+        expect(events, [
+          [1, 2],
+          'done',
+        ]);
+      });
+
+      test('a listener that subscribes after the drop gets done', () async {
+        stateSink.success('disconnected');
+        await settle();
+
+        await expectLater(
+          conn.input.timeout(const Duration(seconds: 1)),
+          emitsDone,
+        );
+        expect(dataLog, isEmpty);
+      });
+
+      test('sendAndReceive fails as soon as the link drops', () async {
+        final result = expectLater(
+          conn.sendAndReceive('AT', timeout: const Duration(minutes: 1)),
+          throwsA(isA<BtcConnectionException>()),
+        );
+        await settle();
+
+        stateSink.success('disconnected');
+        await result;
+      });
+    });
   });
 
   // ── BtcServerSocket ──────────────────────────────────────────────────

@@ -380,12 +380,10 @@ class FlutterClassicBluetoothPlugin :
             result.error("connectionFailed", "Connection ID is required", null)
             return
         }
+        // A dropped link has already removed the connection, which leaves
+        // nothing to do rather than an error.
         val connection = synchronized(connections) { connections.get(id) }
-        if (connection == null) {
-            result.error("connectionFailed", "Connection not found: $id", null)
-            return
-        }
-        connection.close()
+        connection?.close()
         synchronized(connections) { connections.remove(id) }
         result.success(null)
     }

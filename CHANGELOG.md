@@ -1,3 +1,18 @@
+## 1.7.8
+
+### Fixed
+
+- **`input` never ended when the device dropped the link on Windows, Linux,
+  macOS and iOS.** Only the connection state changed, so code waiting for
+  `onDone` waited forever. `input` now completes on every platform, and a
+  `sendAndReceive()` still waiting for its reply fails at once with a
+  `BtcConnectionException` instead of running out its timeout.
+- **Some lost connections were not reported on Android.** If the input stream
+  could not be opened, or the link dropped before the app started listening,
+  the connection still looked connected. Both now report `disconnected`.
+- **Closing a connection after the device went away threw an error on
+  Android.** `close()` and `finish()` now complete normally.
+
 ## 1.7.7
 
 ### Fixed

@@ -47,6 +47,10 @@ class BluetoothConnectionWrapper(
 
     val stateStreamHandler = object : EventChannel.StreamHandler {
         override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
+            if (disconnectedEmitted.get()) {
+                events.success("disconnected")
+                return
+            }
             stateEventSink = events
             events.success("connected")
         }
@@ -59,18 +63,16 @@ class BluetoothConnectionWrapper(
         if (!readerStarted.compareAndSet(false, true)) return
         readThread = Thread {
             val buffer = ByteArray(1024)
-            val input = try { inputStream } catch (_: IOException) { return@Thread }
 
-            while (!requestedClosing) {
-                try {
+            try {
+                val input = inputStream
+                while (!requestedClosing) {
                     val bytesRead = input.read(buffer)
                     if (bytesRead == -1) break
                     val data = buffer.copyOf(bytesRead)
                     mainHandler.post { dataEventSink?.success(data) }
-                } catch (_: IOException) {
-                    break
                 }
-            }
+            } catch (_: IOException) {}
 
             if (!requestedClosing) emitDisconnected()
         }.apply {

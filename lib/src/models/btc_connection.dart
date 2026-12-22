@@ -44,6 +44,10 @@ class BtcConnection {
   late final EventChannel _dataChannel;
   late final EventChannel _stateChannel;
 
+  /// Sits between the data channel and [input], so that input can be ended
+  /// when only the state channel reports that the link has gone.
+  late final StreamController<Uint8List> _inputController;
+  StreamSubscription<Uint8List>? _dataSubscription;
   late final Stream<Uint8List> _inputStream;
   late final BtcStreamSink _outputSink;
   late final Stream<BtcConnectionState> _nativeStateStream;
@@ -70,9 +74,20 @@ class BtcConnection {
       'flutter_classic_bluetooth/connection_state/$id',
     );
 
-    _inputStream = _dataChannel.receiveBroadcastStream().map(
+    final data = _dataChannel.receiveBroadcastStream().map(
       (event) => event as Uint8List,
     );
+    _inputController = StreamController<Uint8List>.broadcast(
+      onListen: () {
+        _dataSubscription = data.listen(
+          _inputController.add,
+          onError: _inputController.addError,
+          onDone: _endInput,
+        );
+      },
+      onCancel: _cancelData,
+    );
+    _inputStream = _inputController.stream;
 
     _outputSink = BtcStreamSink(
       connectionId: id,
@@ -93,9 +108,25 @@ class BtcConnection {
   void _setState(BtcConnectionState state) {
     _state = state;
     if (!_stateController.isClosed) _stateController.add(state);
+    if (state == BtcConnectionState.disconnected) _endInput();
+  }
+
+  void _cancelData() {
+    _dataSubscription?.cancel();
+    _dataSubscription = null;
+  }
+
+  void _endInput() {
+    if (_inputController.isClosed) return;
+    _cancelData();
+    _inputController.close();
   }
 
   /// Stream of incoming bytes from the remote device.
+  ///
+  /// This is a broadcast stream. It is done once the connection is
+  /// disconnected, whether the device dropped the link or [finish]/[close] was
+  /// called, and a listener that subscribes afterwards gets done straight away.
   Stream<Uint8List> get input => _inputStream;
 
   /// Sink for writing bytes to the remote device.
@@ -130,7 +161,8 @@ class BtcConnection {
   /// final ok = await connection.sendAndReceive('AT', where: (l) => l == 'OK');
   /// ```
   ///
-  /// Throws [BtcTimeoutException] if no matching line arrives within [timeout].
+  /// Throws [BtcTimeoutException] if no matching line arrives within [timeout],
+  /// or [BtcConnectionException] as soon as the connection closes first.
   Future<String> sendAndReceive(
     String command, {
     Duration timeout = const Duration(seconds: 5),
@@ -139,6 +171,9 @@ class BtcConnection {
     Encoding encoding = utf8,
   }) async {
     final completer = Completer<String>();
+    // The link can drop while the write below is still pending, before anything
+    // awaits this future.
+    completer.future.ignore();
     // Subscribe before writing so a fast response is never missed.
     final sub = input
         .lines(encoding: encoding)
@@ -150,6 +185,15 @@ class BtcConnection {
           },
           onError: (Object e) {
             if (!completer.isCompleted) completer.completeError(e);
+          },
+          onDone: () {
+            if (completer.isCompleted) return;
+            completer.completeError(
+              BtcConnectionException(
+                'Connection closed before a response to "$command"',
+                address: address,
+              ),
+            );
           },
         );
     try {
